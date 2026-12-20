@@ -24,7 +24,7 @@ Workflow GitHub Actions sudah otomatis menyertakan **`@capacitor/local-notificat
 ## 2. Build Release APK Otomatis via GitHub Actions
 
 Repository ini sudah dilengkapi:
-- `capacitor.config.ts`
+- `capacitor.config.json`
 - `.github/workflows/build-apk.yml` (sudah termasuk `@capacitor/local-notifications@6`)
 
 ### Menandatangani APK agar langsung bisa di-install (Opsional tapi Direkomendasikan)
