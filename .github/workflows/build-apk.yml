@@ -82,7 +82,7 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleRelease
 
-      - name: Sign release APK if keystore secrets are configured
+      - name: Sign APK so Android can install it
         id: sign_apk
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -92,12 +92,20 @@ jobs:
         run: |
           UNSIGNED_APK="android/app/build/outputs/apk/release/app-release-unsigned.apk"
           SIGNED_APK="android/app/build/outputs/apk/release/JalanKu-release.apk"
-          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > release.keystore
+          BUILD_TOOLS="${ANDROID_HOME}/build-tools/34.0.0"
+          if [ ! -x "$BUILD_TOOLS/zipalign" ]; then
             BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
-            "$BUILD_TOOLS/zipalign" -f 4 "$UNSIGNED_APK" aligned.apk
+          fi
+
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ]; then
+            echo "Signing with repository release keystore..."
+            echo "$KEYSTORE_BASE64" | base64 -d > release.keystore
             export RESOLVED_KEY_PASS="${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
+            "$BUILD_TOOLS/zipalign" -f -p 4 "$UNSIGNED_APK" aligned.apk
             "$BUILD_TOOLS/apksigner" sign \
+              --v1-signing-enabled true \
+              --v2-signing-enabled true \
+              --v3-signing-enabled true \
               --ks release.keystore \
               --ks-pass "env:KEYSTORE_PASSWORD" \
               --ks-key-alias "$KEY_ALIAS" \
@@ -105,13 +113,33 @@ jobs:
               --out "$SIGNED_APK" \
               aligned.apk
             rm -f release.keystore aligned.apk
-            echo "apk_path=$SIGNED_APK" >> "$GITHUB_OUTPUT"
-            echo "signed=true" >> "$GITHUB_OUTPUT"
           else
-            echo "No signing secrets found; uploading unsigned release APK."
-            echo "apk_path=$UNSIGNED_APK" >> "$GITHUB_OUTPUT"
-            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "No release keystore secrets set — generating temporary signing key so APK is installable on Android."
+            keytool -genkeypair -v \
+              -keystore debug-fallback.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=JalanKu, OU=Mobile, O=JalanKu, L=Sragen, ST=Central Java, C=ID"
+            "$BUILD_TOOLS/zipalign" -f -p 4 "$UNSIGNED_APK" aligned.apk
+            "$BUILD_TOOLS/apksigner" sign \
+              --v1-signing-enabled true \
+              --v2-signing-enabled true \
+              --v3-signing-enabled true \
+              --ks debug-fallback.keystore \
+              --ks-pass "pass:android" \
+              --ks-key-alias androiddebugkey \
+              --key-pass "pass:android" \
+              --out "$SIGNED_APK" \
+              aligned.apk
+            rm -f debug-fallback.keystore aligned.apk
           fi
+
+          "$BUILD_TOOLS/apksigner" verify --print-certs "$SIGNED_APK"
+          echo "apk_path=$SIGNED_APK" >> "$GITHUB_OUTPUT"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4

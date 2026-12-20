@@ -5,6 +5,7 @@ import {
   Cross,
   Download,
   Fuel,
+  Home,
   Hotel,
   Layers,
   Loader2,
@@ -22,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {CompanionShell, CompanionTab} from './components/CompanionShell';
 import {MapView, MapViewHandle} from './components/MapView';
 import {NavigationHud} from './components/NavigationHud';
 import {OfflineMapsPanel} from './components/OfflineMapsPanel';
@@ -161,7 +163,13 @@ export default function App() {
   const [downloadProgress, setDownloadProgress] = useState<DownloadProgress | null>(null);
   const downloadAbortRef = useRef<AbortController | null>(null);
 
-  // Navigation UI mode
+  // Navigation UI mode & G Navigation-style Companion Shell
+  const [showCompanionHome, setShowCompanionHome] = useState(true);
+  const [companionTab, setCompanionTab] = useState<CompanionTab>('home');
+  const [returnToCompanion, setReturnToCompanion] = useState(false);
+  const [currentAddress, setCurrentAddress] = useState(
+    'Ketuk untuk mengambil lokasi GPS',
+  );
   const [sidebarMode, setSidebarMode] = useState<SidebarMode>('explore');
   const [mapCenter, setMapCenter] = useState<LatLng>({lat: -6.2088, lng: 106.8456});
 
@@ -403,6 +411,11 @@ export default function App() {
               lng: longitude,
               source: 'gps',
             };
+            reverseGeocode(latitude, longitude)
+              .then((rev) => setCurrentAddress(rev.address || rev.name))
+              .catch(() =>
+                setCurrentAddress(`${latitude.toFixed(5)}, ${longitude.toFixed(5)}`),
+              );
             resolve(place);
           },
           (err) => {
@@ -1253,9 +1266,18 @@ export default function App() {
           <div className="fixed top-3 left-3 right-3 sm:left-4 sm:right-auto sm:w-[416px] z-20 flex flex-col gap-2.5 pointer-events-none">
             {/* Search Box */}
             <div className="pointer-events-auto flex items-center gap-1 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md rounded-2xl shadow-lg shadow-slate-900/10 dark:shadow-black/40 border border-slate-200/80 dark:border-slate-700/80 px-1.5 py-1">
-              <div className="pl-2 pr-1 py-1 text-sm font-extrabold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0">
-                Jalan<span className="text-blue-600 dark:text-blue-400">Ku</span>
-              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setReturnToCompanion(false);
+                  setShowCompanionHome(true);
+                }}
+                title="Kembali ke Beranda"
+                aria-label="Kembali ke Beranda"
+                className="min-w-[36px] min-h-[36px] rounded-xl flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+              >
+                <Home className="w-4 h-4" />
+              </button>
               <div className="h-5 w-px bg-slate-200 dark:bg-slate-700 shrink-0" />
               <div className="flex-1 min-w-0">
                 <PlaceAutocomplete
@@ -1539,7 +1561,15 @@ export default function App() {
             onStartOfflineRoute={handleStartOfflineRoute}
             onDeleteOfflineRoute={handleDeleteOfflineRoute}
             onToast={showToast}
-            onBack={() => setSidebarMode('explore')}
+            onBack={() => {
+              if (returnToCompanion) {
+                setReturnToCompanion(false);
+                setSidebarMode('explore');
+                setShowCompanionHome(true);
+              } else {
+                setSidebarMode('explore');
+              }
+            }}
           />
         </aside>
       )}
@@ -1559,7 +1589,15 @@ export default function App() {
             onOpenOfflineMaps={() => setSidebarMode('offline')}
             onStartOfflineRoute={handleStartOfflineRoute}
             onToast={showToast}
-            onBack={() => setSidebarMode('explore')}
+            onBack={() => {
+              if (returnToCompanion) {
+                setReturnToCompanion(false);
+                setSidebarMode('explore');
+                setShowCompanionHome(true);
+              } else {
+                setSidebarMode('explore');
+              }
+            }}
           />
         </aside>
       )}
@@ -1580,7 +1618,15 @@ export default function App() {
               setRecentPlaces([]);
               showToast('Riwayat pencarian dibersihkan');
             }}
-            onBack={() => setSidebarMode('explore')}
+            onBack={() => {
+              if (returnToCompanion) {
+                setReturnToCompanion(false);
+                setSidebarMode('explore');
+                setShowCompanionHome(true);
+              } else {
+                setSidebarMode('explore');
+              }
+            }}
           />
         </aside>
       )}
@@ -1775,9 +1821,73 @@ export default function App() {
         </div>
       )}
 
+      {/* G Navigation-inspired Dark Companion Shell (Beranda | Koneksi | Pengaturan) */}
+      {!isNavActive && showCompanionHome && !watchFullscreen && (
+        <CompanionShell
+          activeTab={companionTab}
+          onChangeTab={setCompanionTab}
+          watchSettings={watchSettings}
+          session={navSession}
+          offlineRegions={offlineRegions}
+          offlineRoutes={offlineRoutes}
+          hapticFlash={hapticFlash}
+          currentAddress={currentAddress}
+          locating={locating}
+          hasGpsLocation={Boolean(userLocation)}
+          mapCenter={mapCenter}
+          recentPlaces={recentPlaces}
+          travelMode={travelMode}
+          avoidTolls={avoidTolls}
+          theme={theme}
+          mapLayer={layer}
+          onUpdateWatchSettings={updateWatchSettings}
+          onLocateUser={() => void locateUser(false)}
+          onSelectDestination={(place) => {
+            setReturnToCompanion(false);
+            setShowCompanionHome(false);
+            handleDirectionsTo(place);
+          }}
+          onOpenMapExplore={() => {
+            setReturnToCompanion(false);
+            setSidebarMode('explore');
+            setShowCompanionHome(false);
+          }}
+          onOpenDirections={() => {
+            setReturnToCompanion(false);
+            setSidebarMode('directions');
+            setShowCompanionHome(false);
+          }}
+          onOpenWatchStudio={() => {
+            setReturnToCompanion(true);
+            setSidebarMode('watch');
+            setShowCompanionHome(false);
+          }}
+          onOpenOfflineMaps={() => {
+            setReturnToCompanion(true);
+            setSidebarMode('offline');
+            setShowCompanionHome(false);
+          }}
+          onOpenSaved={() => {
+            setReturnToCompanion(true);
+            setSidebarMode('saved');
+            setShowCompanionHome(false);
+          }}
+          onStartOfflineRoute={(pack) => {
+            setShowCompanionHome(false);
+            handleStartOfflineRoute(pack);
+          }}
+          onChangeTravelMode={setTravelMode}
+          onToggleAvoidTolls={() => setAvoidTolls((prev) => !prev)}
+          onToggleTheme={() => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))}
+          onChangeMapLayer={setLayer}
+          onTestAlert={fireWatchHaptic}
+          onToast={showToast}
+        />
+      )}
+
       {/* Non-blocking Toast Message */}
       {toast && (
-        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-semibold shadow-xl max-w-[90vw] text-center">
+        <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[60] px-4 py-2.5 rounded-full bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-semibold shadow-xl max-w-[90vw] text-center">
           {toast}
         </div>
       )}
