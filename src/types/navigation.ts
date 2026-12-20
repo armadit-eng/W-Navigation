@@ -2,18 +2,29 @@ export type TravelMode = 'motorcycle' | 'driving' | 'cycling' | 'foot';
 
 export type MapLayerType = 'default' | 'osm' | 'satellite';
 
-export type SidebarMode = 'explore' | 'directions' | 'saved' | 'watch';
+export type SidebarMode = 'explore' | 'directions' | 'saved' | 'watch' | 'offline';
 
 export type WatchShape = 'round' | 'square' | 'band';
 
 export type WatchEcosystem = 'huawei' | 'amazfit' | 'xiaomi' | 'wearos';
 
-export type WatchScreen = 'maneuver' | 'minimap' | 'trip';
+export type WatchScreen = 'text' | 'map' | 'hud' | 'offline';
+
+export type HudStyle = 'signs' | 'style2' | 'style3';
+
+export type WatchAccentColor = '#10b981' | '#22d3ee' | '#3b82f6' | '#f59e0b';
 
 export interface WatchSettings {
   shape: WatchShape;
   ecosystem: WatchEcosystem;
+  watchModel: string;
   screen: WatchScreen;
+  hudStyle: HudStyle;
+  accentColor: WatchAccentColor;
+  showClock: boolean;
+  showSpeed: boolean;
+  showSpeedLimit: boolean;
+  showEta: boolean;
   aodMode: boolean;
   hapticEnabled: boolean;
   hapticDistanceMeters: 100 | 200 | 300;
@@ -79,6 +90,33 @@ export interface RouteInfo {
   isPrimary?: boolean;
 }
 
+export interface OfflineMapRegion {
+  id: string;
+  name: string;
+  province: string;
+  center: LatLng;
+  radiusKm: number;
+  zoomLevels: number[];
+  tileCount: number;
+  sizeBytes: number;
+  downloadedAt: number;
+  syncedToWatch: boolean;
+  syncedAt?: number;
+  tileUrls: string[];
+  isCustom?: boolean;
+}
+
+export interface OfflineRoutePack {
+  id: string;
+  name: string;
+  origin: PlaceResult;
+  destination: PlaceResult;
+  route: RouteInfo;
+  savedAt: number;
+  sizeBytes: number;
+  syncedToWatch: boolean;
+}
+
 export interface WaypointInput {
   id: string;
   place: PlaceResult | null;
@@ -100,6 +138,9 @@ export interface NavigationSession {
   origin: PlaceResult;
   destination: PlaceResult;
   trackingMode: 'simulation' | 'gps';
+  isOfflineStandalone?: boolean;
+  phoneDisconnected?: boolean;
+  offlineRegionName?: string;
   paused: boolean;
   simSpeedMultiplier: 1 | 2 | 5;
   voiceEnabled: boolean;

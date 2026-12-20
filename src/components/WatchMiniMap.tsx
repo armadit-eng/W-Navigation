@@ -10,6 +10,7 @@ interface WatchMiniMapProps {
   height: number;
   aodMode?: boolean;
   roundClip?: boolean;
+  routeColor?: string;
 }
 
 export function WatchMiniMap({
@@ -21,6 +22,7 @@ export function WatchMiniMap({
   height,
   aodMode = false,
   roundClip = false,
+  routeColor = '#3b82f6',
 }: WatchMiniMapProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -35,36 +37,53 @@ export function WatchMiniMap({
     canvas.height = height * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // OLED deep background
-    ctx.fillStyle = aodMode ? '#000000' : '#060c14';
+    // Dark cartographic base matching Screenshot 2
+    ctx.fillStyle = aodMode ? '#000000' : '#181d26';
     ctx.fillRect(0, 0, width, height);
 
     const cx = width / 2;
-    const cy = height * 0.58; // Slight downward offset so more route ahead is visible
-    const metersPerPixel = 2.6;
+    const cy = height * 0.72; // Rider arrow sits near bottom like real watch navigation
+    const metersPerPixel = 2.4;
     const cosLat = Math.cos((currentPosition.lat * Math.PI) / 180);
     const radHeading = (heading * Math.PI) / 180;
 
-    // Project geographic lat/lng to heading-up canvas coordinates
     const project = (pt: LatLng): [number, number] => {
       const dxMeters = (pt.lng - currentPosition.lng) * 111320 * cosLat;
       const dyMeters = (pt.lat - currentPosition.lat) * 110540;
-      // Rotate world opposite to vehicle heading so heading points UP
       const rx = dxMeters * Math.cos(radHeading) - dyMeters * Math.sin(radHeading);
       const ry = dxMeters * Math.sin(radHeading) + dyMeters * Math.cos(radHeading);
       return [cx + rx / metersPerPixel, cy - ry / metersPerPixel];
     };
 
-    // Draw subtle radar distance rings for crisp watch spatial awareness
-    ctx.strokeStyle = aodMode ? 'rgba(255,255,255,0.06)' : 'rgba(148,163,184,0.14)';
-    ctx.lineWidth = 1;
-    for (const r of [42, 84]) {
+    // Subtle dark city block grid rotated with heading for crisp spatial depth
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(-radHeading);
+    ctx.strokeStyle = aodMode ? 'rgba(255,255,255,0.05)' : 'rgba(148,163,184,0.16)';
+    ctx.lineWidth = 4;
+    const step = 42;
+    for (let x = -width * 1.4; x <= width * 1.4; x += step) {
       ctx.beginPath();
-      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.moveTo(x, -height * 1.4);
+      ctx.lineTo(x, height * 1.4);
       ctx.stroke();
     }
+    for (let y = -height * 1.4; y <= height * 1.4; y += step) {
+      ctx.beginPath();
+      ctx.moveTo(-width * 1.4, y);
+      ctx.lineTo(width * 1.4, y);
+      ctx.stroke();
+    }
+    // Primary yellow/warm arterial reference road feel
+    ctx.strokeStyle = aodMode ? 'rgba(250,204,21,0.06)' : 'rgba(234,179,8,0.22)';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(-width, -20);
+    ctx.lineTo(width, -20);
+    ctx.stroke();
+    ctx.restore();
 
-    // Subtle North indicator rotated relative to heading
+    // Subtle North marker
     const northRadius = Math.min(width, height) * 0.43;
     const nx = cx - Math.sin(radHeading) * northRadius;
     const ny = height / 2 - Math.cos(radHeading) * northRadius;
@@ -74,60 +93,65 @@ export function WatchMiniMap({
     ctx.textBaseline = 'middle';
     ctx.fillText('U', nx, ny);
 
-    // Draw actual OSRM route geometry
+    // Draw actual OSRM route geometry with bright blue casing + white arrow cue
     if (geometry.length >= 2) {
-      // Casing
       ctx.beginPath();
       geometry.forEach((pt, idx) => {
         const [x, y] = project(pt);
         if (idx === 0) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);
       });
-      ctx.strokeStyle = aodMode ? 'rgba(16,185,129,0.22)' : 'rgba(16,185,129,0.28)';
-      ctx.lineWidth = 11;
+      ctx.strokeStyle = aodMode ? 'rgba(59,130,246,0.25)' : 'rgba(37,99,235,0.45)';
+      ctx.lineWidth = 14;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       ctx.stroke();
 
-      // Core vivid emerald navigation line
-      ctx.strokeStyle = aodMode ? '#34d399' : '#10b981';
-      ctx.lineWidth = 5;
+      ctx.strokeStyle = aodMode ? '#60a5fa' : routeColor;
+      ctx.lineWidth = 8;
       ctx.stroke();
+
+      // Subtle white center guide arrow line along route ahead
+      ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([7, 10]);
+      ctx.stroke();
+      ctx.setLineDash([]);
     }
 
     // Highlight next turn point
     if (nextTurnLocation) {
       const [tx, ty] = project(nextTurnLocation);
       ctx.beginPath();
-      ctx.arc(tx, ty, 6, 0, Math.PI * 2);
-      ctx.fillStyle = '#facc15';
+      ctx.arc(tx, ty, 6.5, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffffff';
       ctx.fill();
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = '#060c14';
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = routeColor;
       ctx.stroke();
     }
 
-    // Centered rider/vehicle arrow puck pointing UP
+    // Bottom blue GPS navigation chevron matching Screenshot 2
     ctx.save();
     ctx.translate(cx, cy);
     ctx.beginPath();
-    ctx.arc(0, 0, 12, 0, Math.PI * 2);
-    ctx.fillStyle = aodMode ? 'rgba(59,130,246,0.18)' : 'rgba(59,130,246,0.28)';
+    ctx.arc(0, 0, 12.5, 0, Math.PI * 2);
+    ctx.fillStyle = aodMode ? 'rgba(59,130,246,0.35)' : '#3b82f6';
     ctx.fill();
-
-    ctx.beginPath();
-    ctx.moveTo(0, -9);
-    ctx.lineTo(7, 7);
-    ctx.lineTo(0, 3.5);
-    ctx.lineTo(-7, 7);
-    ctx.closePath();
-    ctx.fillStyle = aodMode ? '#93c5fd' : '#3b82f6';
-    ctx.fill();
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 2;
     ctx.strokeStyle = '#ffffff';
     ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(0, -6.5);
+    ctx.lineTo(5.5, 5.5);
+    ctx.lineTo(0, 2.5);
+    ctx.lineTo(-5.5, 5.5);
+    ctx.closePath();
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
     ctx.restore();
-  }, [geometry, currentPosition, heading, nextTurnLocation, width, height, aodMode]);
+  }, [geometry, currentPosition, heading, nextTurnLocation, width, height, aodMode, routeColor]);
 
   return (
     <canvas

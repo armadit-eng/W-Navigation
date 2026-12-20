@@ -9,7 +9,14 @@ const WATCH_SETTINGS_KEY = 'jalanku_watch_settings_v1';
 export const DEFAULT_WATCH_SETTINGS: WatchSettings = {
   shape: 'round',
   ecosystem: 'huawei',
-  screen: 'maneuver',
+  watchModel: 'HUAWEI WATCH GT 4',
+  screen: 'hud',
+  hudStyle: 'signs',
+  accentColor: '#10b981',
+  showClock: true,
+  showSpeed: true,
+  showSpeedLimit: true,
+  showEta: true,
   aodMode: false,
   hapticEnabled: true,
   hapticDistanceMeters: 200,
@@ -24,7 +31,19 @@ export function loadWatchSettings(): WatchSettings {
   try {
     const raw = localStorage.getItem(WATCH_SETTINGS_KEY);
     if (!raw) return DEFAULT_WATCH_SETTINGS;
-    return {...DEFAULT_WATCH_SETTINGS, ...(JSON.parse(raw) as Partial<WatchSettings>)};
+    const parsed = JSON.parse(raw) as Omit<Partial<WatchSettings>, 'screen'> & {screen?: string};
+    let screen: string | undefined = parsed.screen;
+    if (screen === 'maneuver') screen = 'text';
+    else if (screen === 'minimap') screen = 'map';
+    else if (screen === 'trip') screen = 'text';
+    else if (screen !== 'text' && screen !== 'map' && screen !== 'hud' && screen !== 'offline') {
+      screen = DEFAULT_WATCH_SETTINGS.screen;
+    }
+    return {
+      ...DEFAULT_WATCH_SETTINGS,
+      ...parsed,
+      screen: screen as WatchSettings['screen'],
+    };
   } catch {
     return DEFAULT_WATCH_SETTINGS;
   }

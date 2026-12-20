@@ -1,0 +1,142 @@
+.container {
+  width: 466px;
+  height: 466px;
+  background-color: #000000;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 28px 34px 26px 34px;
+}
+
+.top-bar {
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+}
+
+.clock {
+  color: #cbd5e1;
+  font-size: 20px;
+  margin-right: 12px;
+}
+
+.mode-badge {
+  color: #10b981;
+  font-size: 16px;
+}
+
+.turn-area {
+  flex-direction: column;
+  align-items: center;
+}
+
+.arrow {
+  color: #ffffff;
+  font-size: 72px;
+  font-weight: bold;
+}
+
+.distance {
+  color: #38bdf8;
+  font-size: 46px;
+  font-weight: bold;
+  margin-top: 2px;
+}
+
+.street {
+  color: #f8fafc;
+  font-size: 24px;
+  max-lines: 2;
+  text-align: center;
+  margin-top: 4px;
+}
+
+.hud-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+}
+
+.speed-limit {
+  width: 68px;
+  height: 68px;
+  border-radius: 34px;
+  border-width: 6px;
+  border-color: #ef4444;
+  background-color: #ffffff;
+  align-items: center;
+  justify-content: center;
+  margin-right: 20px;
+}
+
+.limit-text {
+  color: #0f172a;
+  font-size: 28px;
+  font-weight: bold;
+}
+
+.speed-box {
+  width: 74px;
+  height: 74px;
+  border-radius: 37px;
+  background-color: #2563eb;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.speed-value {
+  color: #ffffff;
+  font-size: 26px;
+  font-weight: bold;
+}
+
+.speed-unit {
+  color: #dbeafe;
+  font-size: 14px;
+}
+
+.offline-box {
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.offline-title {
+  color: #f59e0b;
+  font-size: 30px;
+  font-weight: bold;
+  margin-bottom: 12px;
+}
+
+.offline-item {
+  color: #ffffff;
+  font-size: 22px;
+  text-align: center;
+}
+
+.offline-sub {
+  color: #94a3b8;
+  font-size: 18px;
+  margin-top: 8px;
+}
+
+.footer {
+  flex-direction: column;
+  align-items: center;
+}
+
+.eta {
+  color: #94a3b8;
+  font-size: 20px;
+  margin-bottom: 8px;
+}
+
+.toggle-btn {
+  width: 150px;
+  height: 44px;
+  border-radius: 22px;
+  background-color: #1e293b;
+  color: #e2e8f0;
+  font-size: 18px;
+}

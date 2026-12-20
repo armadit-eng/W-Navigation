@@ -5,6 +5,7 @@ import {
   Car,
   ChevronDown,
   ChevronUp,
+  Download,
   Footprints,
   Loader2,
   Navigation,
@@ -43,6 +44,7 @@ interface RoutePlannerPanelProps {
   error: string | null;
   onRetry: () => void;
   onStartNavigation: (trackingMode: 'simulation' | 'gps') => void;
+  onSaveRouteOffline: (route: RouteInfo) => void;
   onFocusStep: (location: LatLng) => void;
   onBack: () => void;
   biasCenter: LatLng;
@@ -101,6 +103,7 @@ export function RoutePlannerPanel({
   error,
   onRetry,
   onStartNavigation,
+  onSaveRouteOffline,
   onFocusStep,
   onBack,
   biasCenter,
@@ -340,22 +343,32 @@ export function RoutePlannerPanel({
 
               {/* Primary Navigation CTAs */}
               {selectedRoute && (
-                <div className="pt-2 flex items-center gap-2">
+                <div className="pt-2 space-y-2">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onStartNavigation('simulation')}
+                      className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-[0.99] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 shadow-md shadow-blue-600/20 transition-all cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <Navigation className="w-4 h-4 fill-current" />
+                      <span>Mulai + Sinkron Jam</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onStartNavigation('gps')}
+                      title="Gunakan pelacakan GPS perangkat secara langsung"
+                      className="min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      GPS Live
+                    </button>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => onStartNavigation('simulation')}
-                    className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-[0.99] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 shadow-md shadow-blue-600/20 transition-all cursor-pointer whitespace-nowrap shrink-0"
+                    onClick={() => onSaveRouteOffline(selectedRoute)}
+                    className="w-full min-h-[38px] px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/35 dark:hover:bg-emerald-950/55 border border-emerald-200/80 dark:border-emerald-800/70 text-emerald-800 dark:text-emerald-300 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                   >
-                    <Navigation className="w-4 h-4 fill-current" />
-                    <span>Mulai + Sinkron Jam</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onStartNavigation('gps')}
-                    title="Gunakan pelacakan GPS perangkat secara langsung"
-                    className="min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    GPS Live
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Simpan rute ke jam untuk navigasi luring</span>
                   </button>
                 </div>
               )}

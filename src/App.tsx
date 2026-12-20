@@ -3,6 +3,7 @@ import {
   Coffee,
   CornerUpRight,
   Cross,
+  Download,
   Fuel,
   Hotel,
   Layers,
@@ -17,17 +18,30 @@ import {
   Utensils,
   Wallet,
   Watch,
+  WifiOff,
   X,
 } from 'lucide-react';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {MapView, MapViewHandle} from './components/MapView';
 import {NavigationHud} from './components/NavigationHud';
+import {OfflineMapsPanel} from './components/OfflineMapsPanel';
 import {PlaceAutocomplete} from './components/PlaceAutocomplete';
 import {PlaceDetailSheet} from './components/PlaceDetailSheet';
 import {RoutePlannerPanel} from './components/RoutePlannerPanel';
 import {SavedPanel} from './components/SavedPanel';
 import {SmartwatchDisplay} from './components/SmartwatchDisplay';
 import {WatchCompanionPanel} from './components/WatchCompanionPanel';
+import {
+  createOfflineRoutePack,
+  deleteRegionTiles,
+  downloadAndSyncRegion,
+  DownloadProgress,
+  loadOfflineRegions,
+  loadOfflineRoutes,
+  RegionPreset,
+  saveOfflineRegions,
+  saveOfflineRoutes,
+} from './services/offlineMaps';
 import {
   NEARBY_CATEGORIES,
   reverseGeocode,
@@ -57,6 +71,8 @@ import {
 } from './services/storage';
 import {
   acquireWakeLock,
+  clearTurnNotification,
+  getManeuverArrowGlyph,
   releaseWakeLock,
   sendTurnNotification,
   triggerHaptic,
@@ -67,6 +83,8 @@ import {
   LatLng,
   MapLayerType,
   NavigationSession,
+  OfflineMapRegion,
+  OfflineRoutePack,
   PlaceResult,
   RecentRoute,
   RouteInfo,
@@ -131,6 +149,17 @@ export default function App() {
   const [hapticFlash, setHapticFlash] = useState(false);
   const hapticTimerRef = useRef<number | null>(null);
   const lastHapticStepRef = useRef<number>(-1);
+
+  // Offline Maps & Watch Auto-Sync
+  const [offlineRegions, setOfflineRegions] = useState<OfflineMapRegion[]>(() =>
+    loadOfflineRegions(),
+  );
+  const [offlineRoutes, setOfflineRoutes] = useState<OfflineRoutePack[]>(() =>
+    loadOfflineRoutes(),
+  );
+  const [activeDownloadId, setActiveDownloadId] = useState<string | null>(null);
+  const [downloadProgress, setDownloadProgress] = useState<DownloadProgress | null>(null);
+  const downloadAbortRef = useRef<AbortController | null>(null);
 
   // Navigation UI mode
   const [sidebarMode, setSidebarMode] = useState<SidebarMode>('explore');
@@ -214,10 +243,18 @@ export default function App() {
     saveTheme(theme);
   }, [theme]);
 
-  // Persist saved places
+  // Persist saved places & offline packs
   useEffect(() => {
     saveSavedPlaces(savedPlaces);
   }, [savedPlaces]);
+
+  useEffect(() => {
+    saveOfflineRegions(offlineRegions);
+  }, [offlineRegions]);
+
+  useEffect(() => {
+    saveOfflineRoutes(offlineRoutes);
+  }, [offlineRoutes]);
 
   // Manage Screen Wake Lock during active navigation
   useEffect(() => {
@@ -258,8 +295,9 @@ export default function App() {
       fireWatchHaptic();
       const upcoming = navSession.route.steps[nextStepIdx];
       if (watchSettings.notificationsEnabled && upcoming) {
-        sendTurnNotification(
-          `${formatDistance(navSession.distanceToNextTurn)} · ${upcoming.streetName || 'Belokan'}`,
+        const arrow = getManeuverArrowGlyph(upcoming.type, upcoming.modifier);
+        void sendTurnNotification(
+          `${arrow} ${formatDistance(navSession.distanceToNextTurn)} · ${upcoming.streetName || 'Belokan'}`,
           upcoming.instruction,
         );
       }
@@ -704,6 +742,7 @@ export default function App() {
               if (arrived && !prev.arrived) {
                 speakGuidance('Anda telah tiba di tujuan.', prev.voiceEnabled);
                 triggerHaptic([200, 100, 200, 100, 300]);
+                void sendTurnNotification('⚑ Tiba di tujuan', prev.destination.name);
               }
 
               const totalDist = Math.max(prev.route.distance, 1);
@@ -883,6 +922,7 @@ export default function App() {
   const handleEndNavigation = () => {
     stopGuidance();
     releaseWakeLock();
+    void clearTurnNotification();
     setWatchFullscreen(false);
     if (gpsWatchIdRef.current !== null && navigator.geolocation) {
       navigator.geolocation.clearWatch(gpsWatchIdRef.current);
@@ -903,6 +943,166 @@ export default function App() {
     ]);
     setSidebarMode('directions');
   };
+
+  // Offline Map Download & Auto-Sync to Watch
+  const handleDownloadPreset = useCallback(
+    async (preset: RegionPreset) => {
+      if (activeDownloadId) return;
+      const controller = new AbortController();
+      downloadAbortRef.current = controller;
+      setActiveDownloadId(preset.id);
+      setDownloadProgress({
+        phase: 'downloading',
+        percent: 2,
+        completedTiles: 0,
+        totalTiles: 42,
+        downloadedBytes: 0,
+      });
+
+      try {
+        const installed = await downloadAndSyncRegion(
+          preset,
+          (progress) => setDownloadProgress(progress),
+          controller.signal,
+        );
+        setOfflineRegions((prev) => [
+          installed,
+          ...prev.filter((r) => r.id !== installed.id),
+        ]);
+        fireWatchHaptic();
+        showToast(`${installed.name} terunduh dan langsung terpasang di jam.`);
+      } catch (err) {
+        if ((err as Error).name !== 'AbortError') {
+          showToast('Gagal mengunduh peta luring. Coba lagi.');
+        } else {
+          showToast('Unduhan peta dibatalkan.');
+        }
+      } finally {
+        setActiveDownloadId(null);
+        setDownloadProgress(null);
+        downloadAbortRef.current = null;
+      }
+    },
+    [activeDownloadId, fireWatchHaptic, showToast],
+  );
+
+  const handleCancelDownload = useCallback(() => {
+    downloadAbortRef.current?.abort();
+  }, []);
+
+  const handleDeleteRegion = useCallback(
+    async (region: OfflineMapRegion) => {
+      await deleteRegionTiles(region);
+      setOfflineRegions((prev) => prev.filter((r) => r.id !== region.id));
+      showToast(`Peta ${region.name} dihapus dari HP dan jam.`);
+    },
+    [showToast],
+  );
+
+  const handleSaveRouteOffline = useCallback(
+    (route: RouteInfo) => {
+      if (activeWaypoints.length < 2) return;
+      const origin = activeWaypoints[0];
+      const dest = activeWaypoints[activeWaypoints.length - 1];
+      const pack = createOfflineRoutePack(route, origin, dest);
+      setOfflineRoutes((prev) => [
+        pack,
+        ...prev.filter((p) => p.name !== pack.name),
+      ]);
+      fireWatchHaptic();
+      showToast('Rute tersimpan dan terpasang di menu Luring jam.');
+    },
+    [activeWaypoints, fireWatchHaptic, showToast],
+  );
+
+  const handleDeleteOfflineRoute = useCallback(
+    (id: string) => {
+      setOfflineRoutes((prev) => prev.filter((p) => p.id !== id));
+      showToast('Rute luring dihapus dari jam.');
+    },
+    [showToast],
+  );
+
+  const handleStartOfflineRoute = useCallback(
+    (pack: OfflineRoutePack) => {
+      const route = pack.route;
+      const cumDistances = buildCumulativeDistances(route.geometry);
+      const stepDistances = mapStepDistancesToPolyline(route, cumDistances);
+      simCumDistRef.current = cumDistances;
+      simStepDistRef.current = stepDistances;
+      simProgressRef.current = 0;
+      lastSpokenStepRef.current = 0;
+      lastHapticStepRef.current = -1;
+
+      const startPos = route.geometry[0];
+      const nextPos = route.geometry[1] ?? startPos;
+      const initialHeading = computeBearing(startPos, nextPos);
+      const initialStepDist = stepDistances[1] ?? route.distance;
+
+      setNavSession({
+        active: true,
+        route,
+        origin: pack.origin,
+        destination: pack.destination,
+        trackingMode: 'simulation',
+        isOfflineStandalone: true,
+        phoneDisconnected: true,
+        offlineRegionName: pack.destination.name,
+        paused: false,
+        simSpeedMultiplier: 1,
+        voiceEnabled: true,
+        followUser: true,
+        currentPosition: startPos,
+        currentHeading: initialHeading,
+        currentSpeedKmh:
+          route.mode === 'foot' ? 5 : route.mode === 'cycling' ? 18 : 48,
+        currentStepIndex: 0,
+        distanceToNextTurn: initialStepDist,
+        remainingDistance: route.distance,
+        remainingDuration: route.duration,
+        progressFraction: 0,
+        arrived: false,
+      });
+
+      setWatchSettings((prev) => {
+        const nextScreen = prev.screen === 'offline' ? 'hud' : prev.screen;
+        const next = {...prev, screen: nextScreen, showFloatingWatch: true};
+        saveWatchSettings(next);
+        return next;
+      });
+      setWatchFullscreen(true);
+      setActiveCategory(null);
+      setPoiResults([]);
+      setSelectedPlace(null);
+      fireWatchHaptic();
+      mapRef.current?.flyTo(startPos.lat, startPos.lng, 16);
+      showToast('Navigasi luring mandiri dimulai di jam (tanpa HP).');
+    },
+    [fireWatchHaptic, showToast],
+  );
+
+  const handleStartOfflineRegionPreview = useCallback(
+    (region: OfflineMapRegion) => {
+      setWatchFullscreen(false);
+      setSidebarMode('explore');
+      mapRef.current?.flyTo(region.center.lat, region.center.lng, 13);
+      showToast(`Membuka peta luring ${region.name}. Simpan rute untuk navigasi mandiri.`);
+    },
+    [showToast],
+  );
+
+  const handleTogglePhoneDisconnect = useCallback(() => {
+    setNavSession((prev) => {
+      if (!prev) return null;
+      const next = !prev.phoneDisconnected;
+      showToast(
+        next
+          ? 'HP terputus — jam melanjutkan navigasi secara mandiri.'
+          : 'Tersambung kembali ke HP.',
+      );
+      return {...prev, phoneDisconnected: next, isOfflineStandalone: next || prev.isOfflineStandalone};
+    });
+  }, [showToast]);
 
   const isNavActive = Boolean(navSession?.active);
 
@@ -933,48 +1133,85 @@ export default function App() {
       {/* Active Turn-by-Turn Navigation HUD */}
       {isNavActive && navSession && (
         <>
-          <NavigationHud
-            session={navSession}
-            speedLimitKmh={watchSettings.speedLimitKmh}
-            showFloatingWatch={watchSettings.showFloatingWatch}
-            onToggleFloatingWatch={() =>
-              updateWatchSettings({showFloatingWatch: !watchSettings.showFloatingWatch})
-            }
-            onOpenWatchFullscreen={() => setWatchFullscreen(true)}
-            onToggleVoice={() => {
-              setNavSession((prev) => {
-                if (!prev) return null;
-                const next = !prev.voiceEnabled;
-                if (!next) stopGuidance();
-                return {...prev, voiceEnabled: next};
-              });
-            }}
-            onTogglePause={() =>
-              setNavSession((prev) => (prev ? {...prev, paused: !prev.paused} : null))
-            }
-            onCycleSimSpeed={() =>
-              setNavSession((prev) => {
-                if (!prev) return null;
-                const next: 1 | 2 | 5 =
-                  prev.simSpeedMultiplier === 1
-                    ? 2
-                    : prev.simSpeedMultiplier === 2
-                      ? 5
-                      : 1;
-                return {...prev, simSpeedMultiplier: next};
-              })
-            }
-            onPrevStep={() => jumpToSimStep(-1)}
-            onNextStep={() => jumpToSimStep(1)}
-            onRecenter={() =>
-              setNavSession((prev) => (prev ? {...prev, followUser: true} : null))
-            }
-            onOverviewRoute={() => {
-              setNavSession((prev) => (prev ? {...prev, followUser: false} : null));
-              mapRef.current?.fitRoute(navSession.route);
-            }}
-            onEndNavigation={handleEndNavigation}
-          />
+          {navSession.phoneDisconnected && !watchFullscreen ? (
+            <div className="fixed inset-0 z-25 bg-slate-950/65 backdrop-blur-sm flex items-center justify-center p-4 pointer-events-auto">
+              <div className="max-w-xs w-full rounded-2xl bg-slate-900 border border-white/10 p-5 text-center text-white shadow-2xl">
+                <WifiOff className="w-8 h-8 mx-auto text-amber-400 mb-2.5" />
+                <div className="text-sm font-bold">
+                  Mode Luring Mandiri di Jam
+                </div>
+                <p className="text-xs text-slate-400 mt-1.5 leading-relaxed">
+                  HP tidak lagi terhubung. Jam terus menjalankan panduan belokan secara independen dari peta yang terpasang.
+                </p>
+                <div className="mt-4 flex flex-col gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setWatchFullscreen(true)}
+                    className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    Buka Layar Jam Penuh
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleTogglePhoneDisconnect}
+                    className="w-full py-2 rounded-xl bg-white/10 hover:bg-white/15 text-slate-200 text-xs font-semibold cursor-pointer"
+                  >
+                    Sambungkan Kembali HP
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleEndNavigation}
+                    className="w-full py-2 rounded-xl text-rose-400 hover:bg-rose-950/40 text-xs font-semibold cursor-pointer"
+                  >
+                    Akhiri Navigasi
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <NavigationHud
+              session={navSession}
+              speedLimitKmh={watchSettings.speedLimitKmh}
+              showFloatingWatch={watchSettings.showFloatingWatch}
+              onToggleFloatingWatch={() =>
+                updateWatchSettings({showFloatingWatch: !watchSettings.showFloatingWatch})
+              }
+              onOpenWatchFullscreen={() => setWatchFullscreen(true)}
+              onToggleVoice={() => {
+                setNavSession((prev) => {
+                  if (!prev) return null;
+                  const next = !prev.voiceEnabled;
+                  if (!next) stopGuidance();
+                  return {...prev, voiceEnabled: next};
+                });
+              }}
+              onTogglePause={() =>
+                setNavSession((prev) => (prev ? {...prev, paused: !prev.paused} : null))
+              }
+              onCycleSimSpeed={() =>
+                setNavSession((prev) => {
+                  if (!prev) return null;
+                  const next: 1 | 2 | 5 =
+                    prev.simSpeedMultiplier === 1
+                      ? 2
+                      : prev.simSpeedMultiplier === 2
+                        ? 5
+                        : 1;
+                  return {...prev, simSpeedMultiplier: next};
+                })
+              }
+              onPrevStep={() => jumpToSimStep(-1)}
+              onNextStep={() => jumpToSimStep(1)}
+              onRecenter={() =>
+                setNavSession((prev) => (prev ? {...prev, followUser: true} : null))
+              }
+              onOverviewRoute={() => {
+                setNavSession((prev) => (prev ? {...prev, followUser: false} : null));
+                mapRef.current?.fitRoute(navSession.route);
+              }}
+              onEndNavigation={handleEndNavigation}
+            />
+          )}
 
           {/* Floating Live Smartwatch Companion (Desktop bottom-right) */}
           {watchSettings.showFloatingWatch && !watchFullscreen && (
@@ -982,9 +1219,14 @@ export default function App() {
               <SmartwatchDisplay
                 settings={watchSettings}
                 session={navSession}
+                offlineRegions={offlineRegions}
+                offlineRoutes={offlineRoutes}
                 hapticFlash={hapticFlash}
                 scale="compact"
                 onChangeScreen={(screen) => updateWatchSettings({screen})}
+                onStartOfflineRoute={handleStartOfflineRoute}
+                onStartOfflineRegionPreview={handleStartOfflineRegionPreview}
+                onTogglePhoneDisconnect={handleTogglePhoneDisconnect}
                 onToggleVoice={() => {
                   setNavSession((prev) => {
                     if (!prev) return null;
@@ -1031,16 +1273,25 @@ export default function App() {
                 onClick={() => setSidebarMode('directions')}
                 title="Rute & Petunjuk Arah"
                 aria-label="Buka perencana rute"
-                className="min-w-[38px] min-h-[38px] rounded-xl flex items-center justify-center text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 transition-colors cursor-pointer shrink-0"
+                className="min-w-[36px] min-h-[36px] rounded-xl flex items-center justify-center text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 transition-colors cursor-pointer shrink-0"
               >
                 <CornerUpRight className="w-5 h-5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setSidebarMode('offline')}
+                title="Unduh Peta Luring & Sinkron Jam"
+                aria-label="Buka peta luring"
+                className="min-w-[36px] min-h-[36px] rounded-xl flex items-center justify-center text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/40 transition-colors cursor-pointer shrink-0"
+              >
+                <Download className="w-4 h-4" />
               </button>
               <button
                 type="button"
                 onClick={() => setSidebarMode('watch')}
                 title="Pendamping Smartwatch"
                 aria-label="Buka pendamping smartwatch"
-                className="min-w-[38px] min-h-[38px] rounded-xl flex items-center justify-center text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition-colors cursor-pointer shrink-0"
+                className="min-w-[36px] min-h-[36px] rounded-xl flex items-center justify-center text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition-colors cursor-pointer shrink-0"
               >
                 <Watch className="w-4 h-4" />
               </button>
@@ -1049,7 +1300,7 @@ export default function App() {
                 onClick={() => setSidebarMode('saved')}
                 title="Lokasi Tersimpan"
                 aria-label="Buka lokasi tersimpan"
-                className="min-w-[38px] min-h-[38px] rounded-xl flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+                className="min-w-[36px] min-h-[36px] rounded-xl flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
               >
                 <Bookmark className="w-4 h-4" />
               </button>
@@ -1183,25 +1434,39 @@ export default function App() {
             </div>
           )}
 
-          {/* Standby Mini Watch Quick-Launch Card on Desktop bottom-left */}
+          {/* Standby Watch & Offline Maps Quick-Launch Strip on Desktop bottom-left */}
           {!selectedPlace && !activeCategory && (
-            <button
-              type="button"
-              onClick={() => setSidebarMode('watch')}
-              className="hidden sm:flex fixed bottom-5 left-4 z-20 items-center gap-3 px-3.5 py-2.5 rounded-2xl bg-slate-950/92 text-white border border-white/10 shadow-xl hover:bg-slate-900 transition-colors cursor-pointer"
-            >
-              <div className="w-9 h-9 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0">
-                <Watch className="w-5 h-5" />
-              </div>
-              <div className="text-left">
-                <div className="text-xs font-bold leading-tight">
-                  Mode Jam Tangan
+            <div className="hidden sm:flex fixed bottom-5 left-4 z-20 items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSidebarMode('watch')}
+                className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-2xl bg-slate-950/92 text-white border border-white/10 shadow-xl hover:bg-slate-900 transition-colors cursor-pointer"
+              >
+                <div className="w-8 h-8 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0">
+                  <Watch className="w-4 h-4" />
                 </div>
-                <div className="text-[11px] text-slate-400 mt-0.5">
-                  Huawei · Amazfit · Xiaomi · Wear OS
+                <div className="text-left">
+                  <div className="text-xs font-bold leading-tight">Mode Jam</div>
+                  <div className="text-[10px] text-slate-400 mt-0.5">
+                    {offlineRegions.length} peta · Menu Luring
+                  </div>
                 </div>
-              </div>
-            </button>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSidebarMode('offline')}
+                className="flex items-center gap-2 px-3.5 py-2.5 rounded-2xl bg-white/95 dark:bg-slate-900/95 text-slate-900 dark:text-white border border-slate-200/80 dark:border-slate-700/80 shadow-xl hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <Download className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                <div className="text-left">
+                  <div className="text-xs font-bold leading-tight">Unduh Peta</div>
+                  <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    Sinkron otomatis ke jam
+                  </div>
+                </div>
+              </button>
+            </div>
           )}
         </>
       )}
@@ -1229,6 +1494,7 @@ export default function App() {
             error={routeError}
             onRetry={() => setRouteRetryNonce((n) => n + 1)}
             onStartNavigation={handleStartNavigation}
+            onSaveRouteOffline={handleSaveRouteOffline}
             onFocusStep={(loc) => mapRef.current?.flyTo(loc.lat, loc.lng, 17)}
             onBack={() => {
               setSidebarMode('explore');
@@ -1244,16 +1510,54 @@ export default function App() {
         </aside>
       )}
 
+      {/* Offline Maps Download & Watch Auto-Sync Panel */}
+      {!isNavActive && sidebarMode === 'offline' && (
+        <aside className="fixed z-25 left-0 right-0 bottom-0 h-[72dvh] rounded-t-3xl sm:h-auto sm:top-3 sm:bottom-3 sm:left-3 sm:right-auto sm:w-[410px] sm:rounded-2xl overflow-hidden shadow-2xl shadow-slate-900/18 dark:shadow-black/50 border border-slate-200/80 dark:border-slate-700/80 bg-white dark:bg-slate-900">
+          <OfflineMapsPanel
+            ecosystem={watchSettings.ecosystem}
+            connectedDeviceName={watchSettings.connectedDeviceName}
+            watchModel={watchSettings.watchModel}
+            mapCenter={mapCenter}
+            installedRegions={offlineRegions}
+            offlineRoutes={offlineRoutes}
+            activeDownloadId={activeDownloadId}
+            downloadProgress={downloadProgress}
+            onDownloadPreset={handleDownloadPreset}
+            onCancelDownload={handleCancelDownload}
+            onDeleteRegion={handleDeleteRegion}
+            onFocusRegion={(region) => {
+              mapRef.current?.flyTo(region.center.lat, region.center.lng, 13);
+              setSidebarMode('explore');
+            }}
+            onPreviewCenter={(center) => {
+              mapRef.current?.flyTo(center.lat, center.lng, 12);
+            }}
+            onOpenWatchOfflineMenu={() => {
+              updateWatchSettings({screen: 'offline'});
+              setSidebarMode('watch');
+            }}
+            onStartOfflineRoute={handleStartOfflineRoute}
+            onDeleteOfflineRoute={handleDeleteOfflineRoute}
+            onToast={showToast}
+            onBack={() => setSidebarMode('explore')}
+          />
+        </aside>
+      )}
+
       {/* Watch Companion Settings & Live Preview Panel */}
       {!isNavActive && sidebarMode === 'watch' && (
         <aside className="fixed z-25 left-0 right-0 bottom-0 h-[72dvh] rounded-t-3xl sm:h-auto sm:top-3 sm:bottom-3 sm:left-3 sm:right-auto sm:w-[400px] sm:rounded-2xl overflow-hidden shadow-2xl shadow-slate-900/18 dark:shadow-black/50 border border-slate-200/80 dark:border-slate-700/80 bg-white dark:bg-slate-900">
           <WatchCompanionPanel
             settings={watchSettings}
             session={navSession}
+            offlineRegions={offlineRegions}
+            offlineRoutes={offlineRoutes}
             hapticFlash={hapticFlash}
             onUpdateSettings={updateWatchSettings}
             onTestAlert={fireWatchHaptic}
             onOpenFullscreen={() => setWatchFullscreen(true)}
+            onOpenOfflineMaps={() => setSidebarMode('offline')}
+            onStartOfflineRoute={handleStartOfflineRoute}
             onToast={showToast}
             onBack={() => setSidebarMode('explore')}
           />
@@ -1407,9 +1711,15 @@ export default function App() {
           <SmartwatchDisplay
             settings={watchSettings}
             session={navSession}
+            offlineRegions={offlineRegions}
+            offlineRoutes={offlineRoutes}
             hapticFlash={hapticFlash}
             scale="large"
+            showStylePreviewWhenIdle
             onChangeScreen={(screen) => updateWatchSettings({screen})}
+            onStartOfflineRoute={handleStartOfflineRoute}
+            onStartOfflineRegionPreview={handleStartOfflineRegionPreview}
+            onTogglePhoneDisconnect={handleTogglePhoneDisconnect}
             onToggleVoice={() => {
               setNavSession((prev) => {
                 if (!prev) return null;
@@ -1424,7 +1734,23 @@ export default function App() {
             onEndNavigation={handleEndNavigation}
           />
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap justify-center">
+            {navSession?.active && (
+              <button
+                type="button"
+                onClick={handleTogglePhoneDisconnect}
+                className={`px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5 ${
+                  navSession.phoneDisconnected
+                    ? 'bg-amber-400 text-black'
+                    : 'bg-white/10 text-slate-200 hover:bg-white/15'
+                }`}
+              >
+                <WifiOff className="w-3.5 h-3.5" />
+                <span>
+                  {navSession.phoneDisconnected ? 'Mode Mandiri (Tanpa HP)' : 'Putus Koneksi HP'}
+                </span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => updateWatchSettings({aodMode: !watchSettings.aodMode})}
