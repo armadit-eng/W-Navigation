@@ -1,0 +1,6 @@
+{
+  "name": "JalanKu",
+  "description": "Aplikasi peta interaktif dan navigasi rute belokan demi belokan dengan pencarian lokasi, multi-moda transportasi, dan panduan suara Bahasa Indonesia.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
